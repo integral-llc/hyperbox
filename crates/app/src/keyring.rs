@@ -1,4 +1,4 @@
-//! The system keyring (the Secret Service on Linux, the Keychain on macOS), connected on first
+//! The system keyring (the Secret Service on Linux, a private file on macOS), connected on first
 //! use. Hyperbox starts without one (likely on a tiling desktop with no GNOME Keyring); a saved
 //! Account then cannot sign in, and adding one shows the "no keyring" state (journey spec F12).
 //! Each use tries to connect again until it works.

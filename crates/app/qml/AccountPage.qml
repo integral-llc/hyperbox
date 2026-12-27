@@ -403,13 +403,13 @@ SettingsPage {
                 title: qsTr("Password")
                 status: root.signInExpired ? "danger" : ""
                 description: root.signInExpired ? qsTr("The server did not accept the saved password.")
-                    : qsTr("Hyperbox keeps it in your system keyring.")
+                    : qsTr("Hyperbox keeps it on this computer.")
             }
             // Proton Mail Bridge. "Change Bridge password" comes with its flow.
             SettingRow {
                 visible: root.proton && root.fix === ""
                 title: qsTr("Proton Mail Bridge")
-                description: qsTr("Hyperbox keeps the Bridge password in your system keyring. Bridge must run on this computer.")
+                description: qsTr("Hyperbox keeps the Bridge password on this computer. Bridge must run here too.")
             }
 
             // Gmail.

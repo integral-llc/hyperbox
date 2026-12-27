@@ -13,7 +13,7 @@
 //!   registration ([`OAuthClient::registered`]); the client id lives in the mail service's
 //!   `discovered`.
 //! - [`Secrets`] keeps refresh tokens and IMAP passwords by Account and [`SecretKind`]:
-//!   [`SystemSecrets`] in the system keyring (the Secret Service, the macOS Keychain),
+//!   [`SystemSecrets`] in the system keyring (on macOS: a private file),
 //!   [`MemorySecrets`] in tests.
 //!
 //! The OAuth client comes from configuration ([`OAuthClient::from_config_for`]: the
@@ -49,11 +49,6 @@ mod error;
 pub mod grants;
 mod id_token;
 mod issuers;
-#[cfg(target_os = "macos")]
-mod keychain;
-// The tests run on every Unix, so CI on Linux runs them.
-#[cfg(any(target_os = "macos", all(test, unix)))]
-mod keychain_vault;
 mod loopback;
 mod oauth;
 mod pkce;
@@ -61,6 +56,8 @@ mod registration;
 #[cfg(target_os = "linux")]
 mod secret_service;
 mod secrets;
+#[cfg(target_os = "macos")]
+mod secrets_file;
 mod tokens;
 
 pub use client_file::{
@@ -80,21 +77,21 @@ pub use issuers::{
     MICROSOFT_IMAP_SCOPE, MICROSOFT_MAIL, MICROSOFT_MAIL_SCOPE, MICROSOFT_SEND_SCOPE,
     MICROSOFT_SMTP_SCOPE, OAuthProfile, Resource,
 };
-#[cfg(target_os = "macos")]
-pub use keychain::Keychain;
 pub use loopback::{ADMIN_POLICY_ENFORCED, refusal_code};
 pub use oauth::{Grant, OAuth, SignIn, SignInFailure, revoke_token};
 pub use registration::forget as forget_registration;
 #[cfg(target_os = "linux")]
 pub use secret_service::SecretService;
 pub use secrets::{BOOKING_ACCOUNT, INSTALL_SECRETS, MemorySecrets, SecretKind, Secrets};
+#[cfg(target_os = "macos")]
+pub use secrets_file::SecretsFile;
 
-/// The system's keyring: the Secret Service on Linux, the Keychain on macOS, the Credential
-/// Manager on Windows. Each connects with `connect()` and checks with `ready()`.
+/// Where this system keeps secrets: the Secret Service on Linux, a private file in the profile's
+/// folder on macOS, the Credential Manager on Windows. Each connects with `connect()` and checks with `ready()`.
 #[cfg(target_os = "linux")]
 pub type SystemSecrets = SecretService;
 #[cfg(target_os = "macos")]
-pub type SystemSecrets = Keychain;
+pub type SystemSecrets = SecretsFile;
 #[cfg(windows)]
 pub type SystemSecrets = Credentials;
 pub use tokens::Tokens;

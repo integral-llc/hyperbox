@@ -1,5 +1,5 @@
 //! Where Account secrets live: the [`Secrets`] trait and an in-memory store for tests
-//! ([`MemorySecrets`]). The system keyrings are `secret_service.rs` (Linux), `keychain.rs`
+//! ([`MemorySecrets`]). The app's stores are `secret_service.rs` (Linux), `secrets_file.rs`
 //! (macOS) and `credentials.rs` (Windows).
 
 use std::collections::HashMap;
