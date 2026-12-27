@@ -1112,6 +1112,11 @@ AppFrame {
     // sidebar opens over the list), compact below it (one page at a time: the nav stack).
     // The window's width: Main.qml puts the shell beside the rail.
     property real frameWidth: width
+    // The calendar beside the mail (CalendarPanel in Main.qml): whether the window has room for
+    // it, and whether it shows.
+    property bool calendarPanelFits: false
+    property bool calendarPanelOpen: false
+    signal calendarPanelToggled()
     readonly property string widthClass: frameWidth >= Theme.widthExpanded ? "expanded"
         : frameWidth >= Theme.widthMedium ? "medium" : "compact"
     readonly property bool compact: widthClass === "compact"
@@ -2001,6 +2006,9 @@ AppFrame {
             status.askRefresh()
             root.scope < 0 ? MailService.retry() : MailService.retryAccount(root.scope)
         }
+        calendarButton: root.calendarPanelFits
+        calendarOpen: root.calendarPanelOpen
+        onCalendarToggled: root.calendarPanelToggled()
         enabled: root.mailContentActive
         markAccounts: !listOptions.oneAccount && listOptions.group !== "account"
         accountMarks: {

@@ -161,7 +161,7 @@ T.Control {
     // groups) and `tail`: what is in view, from the top of the rows' area.
     function places() {
         const parts = {}
-        const items = { title: titleLabel, count: countLabel, search, refresh: refreshButton, view: viewButton,
+        const items = { title: titleLabel, count: countLabel, search, refresh: refreshButton, calendar: calendarToggle, view: viewButton,
                         chips: chipRow, afterHead, footStart, footEnd }
         for (const name in items) {
             const item = items[name]
@@ -229,6 +229,10 @@ T.Control {
     property bool viewOpen: false
     readonly property alias viewButton: viewButton
     signal viewOptionsToggled()
+    // The button that shows and hides the calendar beside the mail; `calendarOpen` while it shows.
+    property bool calendarButton: false
+    property bool calendarOpen: false
+    signal calendarToggled()
     // The active "Show only" filters as chips under search: [{ name, label }]. A click removes one.
     property var filterChips: []
     signal filterToggled(string name, bool on)
@@ -473,6 +477,18 @@ T.Control {
                                 }
                             }
                         }
+                    }
+                    IconButton {
+                        id: calendarToggle
+                        objectName: "calendarPanelButton"
+                        visible: root.calendarButton
+                        Layout.topMargin: -4
+                        Layout.bottomMargin: -4
+                        size: "sm"
+                        icon.name: "calendar"
+                        text: root.calendarOpen ? qsTr("Hide calendar") : qsTr("Show calendar")
+                        active: root.calendarOpen
+                        onClicked: root.calendarToggled()
                     }
                     // .hb-listpane__viewbtn: margin -4px -6px -4px 0.
                     IconButton {

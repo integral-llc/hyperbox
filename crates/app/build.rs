@@ -59,6 +59,7 @@ fn main() {
                     "qml/CalendarWeekPage.qml",
                     "qml/CalendarWeekSidebar.qml",
                     "qml/CalendarPalette.qml",
+                    "qml/CalendarPanel.qml",
                     "qml/CalendarColorMenu.qml",
                     "qml/CalendarEventBlock.qml",
                     "qml/EventDetailsCard.qml",

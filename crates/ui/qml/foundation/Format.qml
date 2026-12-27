@@ -56,6 +56,23 @@ QtObject {
         return locale.toString(date, format)
     }
 
+    // A minute of the day in the locale's short time, or in `pattern`. `short` leaves ":00" out
+    // of a 12-hour time ("9 AM").
+    function clockText(minute, short, pattern) {
+        const value = new Date(2000, 0, 1, 0, minute)
+        let format = pattern || locale.timeFormat(Locale.ShortFormat).replace(/\s*t+$/, "")
+        if (short && value.getMinutes() === 0 && format.match(/ap/i)) format = format.replace(/[:.]mm/, "")
+        return locale.toString(value, format)
+    }
+    // "9 – 10:30 AM": the first time drops an AM or PM that both have.
+    function clockRange(startMinute, endMinute, pattern) {
+        let start = clockText(startMinute, true, pattern)
+        const end = clockText(endMinute, true, pattern)
+        const suffix = end.match(/\s+(AM|PM)$/i)
+        if (suffix && start.endsWith(suffix[0])) start = start.slice(0, -suffix[0].length)
+        return start + " – " + end
+    }
+
     // A link as a tooltip shows it: in full up to 90 characters; longer ones (tracking links)
     // keep their first and last 40, with "…" between (as Geary).
     function link(url) {

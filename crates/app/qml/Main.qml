@@ -713,7 +713,8 @@ Window {
     // A reminder or a change opens its event card; a cancellation or a summary opens its day;
     // the missed-reminders summary opens today.
     property var calendarTarget: null
-    // `create`: a new event today (the palette's "New event" from Mail or Settings).
+    // `create`: a new event on `date`, or today without one (the palette's "New event" from Mail
+    // or Settings).
     function openCalendarAt(key, date, create = false) {
         settingsOpen = false
         calendarTarget = { key: key, date: date, create: create }
@@ -725,7 +726,7 @@ Window {
         const target = calendarTarget
         calendarTarget = null
         // After the page takes the keys: it makes an event only while it is the active page.
-        if (target.create) Qt.callLater(() => calendar.item?.createOnDate(calendar.item.today))
+        if (target.create) Qt.callLater(() => calendar.item?.createOnDate(target.date ? calendar.item.parseDate(target.date) : calendar.item.today))
         else if (target.key) calendar.item.openEvent(target.key, target.date)
         else if (target.date) calendar.item.selectDate(calendar.item.parseDate(target.date))
         else calendar.item.goToday()
@@ -765,6 +766,13 @@ Window {
         category: "window"
         property rect normalBounds: Qt.rect(0, 0, 0, 0)
         property bool maximized: false
+    }
+
+    Settings {
+        id: calendarPanelPrefs
+        location: AppInfo.settingsFile
+        category: "window"
+        property bool calendarPanel: true
     }
 
     // A start at login (--background) loads the window and waits: the tray, a launch or a
@@ -971,7 +979,7 @@ Window {
 
         Loader {
             id: shell
-            anchors { fill: parent; leftMargin: stage.pageLeft; rightMargin: themeEditor.dockWidth }
+            anchors { fill: parent; leftMargin: stage.pageLeft; rightMargin: themeEditor.dockWidth + calendarPanel.dockWidth }
             active: !window.shuttingDown && window.mailReady
             visible: (!window.settingsOpen || settingsFade.progress < 1) && (!window.displayingCalendar || workspaceFade.progress < 1)
             enabled: !window.settingsOpen && !window.displayingCalendar && !window.adding
@@ -982,7 +990,10 @@ Window {
                 updates: updateFlow
                 windowHandlesClose: true
                 appRail: windowRail
-                frameWidth: stage.width - themeEditor.dockWidth
+                frameWidth: stage.width - themeEditor.dockWidth - calendarPanel.dockWidth
+                calendarPanelFits: calendarPanel.fits
+                calendarPanelOpen: calendarPanel.shown
+                onCalendarPanelToggled: calendarPanelPrefs.calendarPanel = !calendarPanelPrefs.calendarPanel
                 workspaceActive: !window.displayingCalendar && !window.settingsOpen && !window.adding
                 calendarPending: window.calendarPending
                 onCalendarRequested: reason => window.requestWorkspace(true, reason)
@@ -1025,6 +1036,36 @@ Window {
                     // Settings still fading out keeps its page: no new load routes it.
                     window.routeSettingsAccount()
                 }
+            }
+        }
+
+        // The calendar beside the mail. It takes its width at once and loads when the mailbox
+        // shows, so it neither delays the mail nor moves it. It comes only where the mail still has room for
+        // its widest sidebar, the list and the reader: it never closes the sidebar or stops its
+        // drag. A smaller window has no panel and no button for it.
+        Loader {
+            id: calendarPanel
+            objectName: "calendarPanelLoader"
+            readonly property bool fits: window.mailReady
+                && stage.width - themeEditor.dockWidth - width >= Theme.railWidth + Theme.sidebarWidthMax + Theme.listWidthMin + Theme.readerWidthMin
+            readonly property bool shown: fits && calendarPanelPrefs.calendarPanel
+            readonly property real dockWidth: shown ? width : 0
+            anchors { top: parent.top; bottom: parent.bottom; right: parent.right; rightMargin: themeEditor.dockWidth }
+            width: 272
+            active: shown && !window.shuttingDown && !!shell.item?.mailboxChosen
+            asynchronous: true
+            visible: shell.visible
+            enabled: shell.enabled
+            source: Qt.resolvedUrl("CalendarPanel.qml")
+            Binding { target: calendarPanel.item; property: "hiddenCalendars"; value: calendar.item?.hiddenCalendars ?? []; when: !!calendarPanel.item }
+            Connections {
+                target: calendarPanel.item
+                function onCloseRequested() {
+                    calendarPanelPrefs.calendarPanel = false
+                    window.restoreWorkspaceFocus()
+                }
+                function onEventRequested(key, date) { window.openCalendarAt(key, date) }
+                function onNewEventRequested(date) { window.openCalendarAt("", date, true) }
             }
         }
 

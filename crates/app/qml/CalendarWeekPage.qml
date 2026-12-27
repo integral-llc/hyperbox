@@ -693,19 +693,10 @@ FocusScope {
         hiddenCalendars = hiddenCalendars.includes(key) ? hiddenCalendars.filter(k => k !== key) : [...hiddenCalendars, key]
         request("calendars")
     }
-    function clockText(minute, axis) {
-        const value = new Date(2000, 0, 1, 0, minute)
-        let format = demoMode ? "h:mm AP" : Format.locale.timeFormat(Locale.ShortFormat).replace(/\s*t+$/, "")
-        if (axis && value.getMinutes() === 0 && format.match(/ap/i)) format = format.replace(/[:.]mm/, "")
-        return Format.locale.toString(value, format)
-    }
+    readonly property string clockPattern: demoMode ? "h:mm AP" : ""
+    function clockText(minute, axis) { return Format.clockText(minute, axis, clockPattern) }
     function rangeText(event) {
-        if (event.allDay) return qsTr("All day")
-        let start = clockText(event.startMinute, true)
-        const end = clockText(event.endMinute, true)
-        const suffix = end.match(/\s+(AM|PM)$/i)
-        if (suffix && start.endsWith(suffix[0])) start = start.slice(0, -suffix[0].length)
-        return start + " – " + end
+        return event.allDay ? qsTr("All day") : Format.clockRange(event.startMinute, event.endMinute, clockPattern)
     }
     // M11: an Event moves by drag when its calendar is writable. With guests, the move would send
     // updates, and that question has no design yet; recurring Events move this occurrence only.
