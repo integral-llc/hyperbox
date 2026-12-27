@@ -4,7 +4,10 @@
 
 use url::Url;
 
-use crate::config::{CLIENT_ID_VAR, CLIENT_SECRET_VAR, Endpoints, GMAIL_SCOPE};
+use crate::config::{
+    CALENDAR_EVENTS_SCOPE, CALENDAR_READONLY_SCOPE, CLIENT_ID_VAR, CLIENT_SECRET_VAR, Endpoints,
+    GMAIL_SCOPE,
+};
 
 /// The environment variable with the client id of the Hyperbox Microsoft Entra app. The app is a
 /// public client: there is no secret.
@@ -150,6 +153,9 @@ pub struct OAuthProfile {
     pub prompt: &'static str,
     /// What one refresh token gives. The first is the one a sign-in's access token is for.
     pub resources: &'static [&'static Resource],
+    /// Scopes for the calendar that a sign-in asks for too, and works without: Google lets the
+    /// person refuse each one ([`Grant::calendar`](crate::Grant::calendar)).
+    pub calendar_scopes: &'static [&'static str],
     /// Each refresh asks for one resource's scopes (Microsoft). Else one refresh gives a token
     /// for every scope of the grant (Google).
     pub token_per_resource: bool,
@@ -176,6 +182,7 @@ pub static GOOGLE: OAuthProfile = OAuthProfile {
     authorize_params: &[("access_type", "offline")],
     prompt: "select_account consent",
     resources: &[&GOOGLE_MAIL],
+    calendar_scopes: &[CALENDAR_READONLY_SCOPE, CALENDAR_EVENTS_SCOPE],
     token_per_resource: false,
     admin_consent: None,
 };
@@ -200,6 +207,7 @@ pub static MICROSOFT: OAuthProfile = OAuthProfile {
     authorize_params: &[],
     prompt: "select_account",
     resources: &[&MICROSOFT_MAIL, &MICROSOFT_GRAPH, &MICROSOFT_GRAPH_MAIL],
+    calendar_scopes: &[],
     token_per_resource: true,
     admin_consent: Some("https://login.microsoftonline.com/organizations/adminconsent"),
 };
@@ -227,6 +235,7 @@ pub static FASTMAIL: OAuthProfile = OAuthProfile {
     authorize_params: &[],
     prompt: "",
     resources: &[&FASTMAIL_MAIL, &FASTMAIL_CALENDAR, &FASTMAIL_JMAP],
+    calendar_scopes: &[],
     token_per_resource: false,
     admin_consent: None,
 };
@@ -252,10 +261,12 @@ impl OAuthProfile {
         self.resources.iter().position(|r| *r == resource)
     }
 
-    /// The `scope` of a sign-in: the identity scopes, then each resource's scopes once.
+    /// The `scope` of a sign-in: the identity scopes, then each resource's scopes once, then the
+    /// calendar's.
     pub(crate) fn sign_in_scope(&self) -> String {
         let mut scopes: Vec<&str> = self.identity_scopes.to_vec();
-        for scope in self.resources.iter().flat_map(|r| r.scopes) {
+        let resources = self.resources.iter().flat_map(|r| r.scopes);
+        for scope in resources.chain(self.calendar_scopes) {
             if !scopes.contains(scope) {
                 scopes.push(scope);
             }
@@ -288,7 +299,7 @@ mod tests {
         );
         assert_eq!(
             GOOGLE.sign_in_scope(),
-            format!("openid email {GMAIL_SCOPE}")
+            format!("openid email {GMAIL_SCOPE} {CALENDAR_READONLY_SCOPE} {CALENDAR_EVENTS_SCOPE}")
         );
         assert_eq!(
             FASTMAIL.sign_in_scope(),

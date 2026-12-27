@@ -32,7 +32,7 @@ const REFRESH_MARGIN: Duration = Duration::from_secs(30);
 const MAX_LIFETIME: Duration = Duration::from_secs(24 * 60 * 60);
 
 /// What a sign-in asks for. Only Google has the legacy and calendar permissions: they exist
-/// for Google accounts made before one consent (ADR 0016 D7). A calendar grant belongs to an
+/// for Google accounts without the one consent (ADR 0016 D7): older ones, and app passwords. A calendar grant belongs to an
 /// existing account selected in Hyperbox (its address is the [`SignIn::expecting`] one); a mail
 /// sign-in can also add a new account.
 enum Permission {
@@ -41,14 +41,25 @@ enum Permission {
     Calendar { scope: &'static str },
 }
 
+/// Whether the scopes of a token answer hold `scope`.
+fn holds(answer: &str, scope: &str) -> bool {
+    answer
+        .split_whitespace()
+        .any(|s| s.eq_ignore_ascii_case(scope))
+}
+
 impl Permission {
+    /// Whether a mail sign-in also gave the calendar scopes it asked for. An answer that names
+    /// no scopes gave all of them (RFC 6749 5.1).
+    fn gives_calendar(&self, profile: &OAuthProfile, answer: Option<&str>) -> bool {
+        matches!(self, Self::Mail)
+            && !profile.calendar_scopes.is_empty()
+            && answer.is_none_or(|answer| profile.calendar_scopes.iter().all(|s| holds(answer, s)))
+    }
+
     /// Whether the scopes of a token answer hold this permission.
     fn granted_by(&self, profile: &OAuthProfile, answer: &str) -> bool {
-        let has = |scope: &str| {
-            answer
-                .split_whitespace()
-                .any(|s| s.eq_ignore_ascii_case(scope))
-        };
+        let has = |scope: &str| holds(answer, scope);
         match self {
             Self::Mail => profile.resources[0].scopes.iter().all(|s| has(s)),
             Self::LegacyMail => has(LEGACY_REST_SCOPE) || has(GMAIL_SCOPE),
@@ -533,7 +544,9 @@ async fn exchange(
             retry_after: None,
         })?;
     let personal = tokens.id_token.as_deref().and_then(|t| oauth.personal(t));
+    let calendar = permission.gives_calendar(profile, tokens.scope.as_deref());
     let mut grant = Grant {
+        calendar,
         refresh_token,
         refresh_expires: tokens.refresh_expires,
         access: tokens.access,
@@ -599,6 +612,8 @@ impl From<SignInFailure> for Error {
 /// for the profile's first resource, and the verified address when the sign-in has it: from
 /// the `id_token` when the issuer proves the address that way, or the one it checked.
 pub struct Grant {
+    /// See [`Grant::calendar`].
+    calendar: bool,
     refresh_token: Zeroizing<String>,
     /// When the issuer ends the refresh token (`refresh_token_expires_in`): Google sends it for
     /// a grant that lasts a limited time. `None`: no end given.
@@ -623,6 +638,12 @@ impl Grant {
     /// `id_token`); `None` for an issuer that does not say.
     pub fn personal(&self) -> Option<bool> {
         self.personal
+    }
+
+    /// Whether this one grant also reads and writes the Google calendar: the person allowed the
+    /// calendar next to mail. `false` for an issuer whose calendar always comes with mail.
+    pub fn calendar(&self) -> bool {
+        self.calendar
     }
 
     pub(crate) fn into_parts(self) -> (Zeroizing<String>, AccessToken, Option<bool>) {

@@ -936,7 +936,7 @@ impl qobject::CalendarWeekModel {
         let waiting = request.clone();
         service().spawn(async move {
             let result = service()
-                .authorize_calendar_writes(
+                .allow_calendar_changes(
                     id,
                     move |url| {
                         let url = url.to_owned();
@@ -1008,7 +1008,7 @@ impl qobject::CalendarWeekModel {
         let browser_qt = self.qt_thread();
         service().spawn(async move {
             let result = service()
-                .authorize_calendar(
+                .connect_google_calendar(
                     id,
                     move |url| {
                         let url = url.to_owned();

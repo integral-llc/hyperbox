@@ -3,10 +3,12 @@
 //! that `hyperbox-backends` makes (contract v12b); the sign-in and the week refresh here share its
 //! sessions. A week outside the engine's window reads through the same `Backends::calendar`
 //! for every provider (Google, CalDAV, Graph).
+use super::sign_in::SignInError;
 use super::{SIGN_IN_TIMEOUT, Service};
 use hyperbox_auth::{
     Endpoints, GoogleClient, GoogleOAuth, GoogleTokens, Grant, SecretKind, SignInFailure, grants,
 };
+use hyperbox_backends::takes_one_google_consent;
 use hyperbox_core::contract::calendar::{
     CalendarCursor, CalendarInfo, CalendarRange, CalendarSource, CalendarUpdate,
 };
@@ -139,6 +141,77 @@ fn week(start: &str) -> Result<CalendarRange> {
 }
 
 impl Service {
+    /// Connects the Account's Google calendar. A Google sign-in asks once for mail, calendar
+    /// and event changes; an app password asks for the calendar alone.
+    pub(crate) async fn connect_google_calendar(
+        &self,
+        id: AccountId,
+        browser: impl FnOnce(&str) + Send,
+        cancelled: oneshot::Receiver<()>,
+    ) -> std::result::Result<bool, ConsentError> {
+        if self.one_consent(id) {
+            return self.sign_in_with_calendar(id, browser, cancelled).await;
+        }
+        self.authorize_calendar(id, browser, cancelled).await
+    }
+
+    /// Asks for the permission to change events, for changes that wait for it.
+    pub(crate) async fn allow_calendar_changes(
+        &self,
+        id: AccountId,
+        browser: impl FnOnce(&str) + Send,
+        cancelled: oneshot::Receiver<()>,
+    ) -> std::result::Result<bool, ConsentError> {
+        if self.one_consent(id) {
+            return self.sign_in_with_calendar(id, browser, cancelled).await;
+        }
+        self.authorize_calendar_writes(id, browser, cancelled).await
+    }
+
+    fn one_consent(&self, id: AccountId) -> bool {
+        self.desktop_enabled()
+            && self
+                .account(id)
+                .is_some_and(|account| takes_one_google_consent(&account))
+    }
+
+    /// Signs the Account in again for mail and calendar. `Ok(false)` when the person cancelled.
+    pub(super) async fn sign_in_with_calendar(
+        &self,
+        id: AccountId,
+        browser: impl FnOnce(&str) + Send,
+        mut cancelled: oneshot::Receiver<()>,
+    ) -> std::result::Result<bool, ConsentError> {
+        let sign_in = self.sign_in_again(id, browser);
+        tokio::pin!(sign_in);
+        let outcome = tokio::select! {
+            biased;
+            _ = &mut cancelled => {
+                // Not dropped: a sign-in that saves already must finish.
+                self.cancel_sign_in();
+                sign_in.await
+            }
+            outcome = &mut sign_in => outcome,
+        };
+        match outcome {
+            Ok((_, true)) => {
+                // The account's queued changes wait for this sign-in.
+                self.engine.sync_calendar(id);
+                Ok(true)
+            }
+            Ok((_, false)) => Err(Error::Auth(
+                "Allow calendar access to see your events in Hyperbox.".into(),
+            )
+            .into()),
+            Err(SignInError::Cancelled | SignInError::Replaced) => Ok(false),
+            Err(SignInError::WrongAccount { expected, got }) => {
+                Err(ConsentError::WrongAccount { expected, got })
+            }
+            Err(SignInError::Failed(e)) => Err(e.into()),
+            Err(e) => Err(Error::Invalid(e.text()).into()),
+        }
+    }
+
     pub(crate) async fn authorize_calendar(
         &self,
         id: AccountId,

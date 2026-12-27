@@ -138,7 +138,8 @@ Rectangle {
     // people for the life of the project, and that number is almost used up. Until Google's
     // security assessment (CASA) of Hyperbox ends, every Gmail entry opens the app password page,
     // as after a refusal for the limit; the person's own Google app stays a quiet link.
-    property bool googleSignIn: false
+    // With that own app the sign-in is on: its limit is the person's own.
+    property bool googleSignIn: ownProject !== ""
     // Where the Gmail page came from: welcome (the chooser) | address (a typed Google address).
     property string gmailFrom: "welcome"
     // How Google refused this setup's last browser sign-in: none | limit | admin. Set by a refusal,

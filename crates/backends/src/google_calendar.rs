@@ -11,6 +11,7 @@ use hyperbox_core::contract::calendar::{
     CalendarRange, CalendarSource, ItemKey, Rsvp, WriteResult,
 };
 use hyperbox_core::contract::model::AccountId;
+use hyperbox_core::contract::source::TokenSource;
 use hyperbox_core::contract::{BoxFuture, Error, Result};
 use hyperbox_gmail::calendar::{
     BASE_URL, GoogleCalendar, GoogleCalendarSource, RequestLimiter, capabilities,
@@ -148,6 +149,28 @@ impl GoogleCalendars {
                 address: address.to_owned(),
             }) as Arc<dyn CalendarSource>
         })
+    }
+
+    /// The calendar of an Account whose mail sign-in opens it too: `tokens` is the token source
+    /// of its mail, so both share one refresh. A new source on each call, so a week read never
+    /// touches the calendar list of the engine's source.
+    pub(crate) fn mail_source(
+        &self,
+        id: AccountId,
+        address: &str,
+        tokens: Arc<dyn TokenSource>,
+        base: &str,
+    ) -> Result<Arc<dyn CalendarSource>> {
+        let client = Arc::new(GoogleCalendar::with_limiter(
+            tokens,
+            base,
+            self.limiter(id),
+        )?);
+        Ok(Arc::new(GoogleCalendarSource::new(
+            client.clone(),
+            client,
+            address,
+        )))
     }
 
     fn secrets(&self) -> Result<Arc<dyn Secrets>> {

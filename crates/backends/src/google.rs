@@ -12,10 +12,12 @@ use std::sync::{Arc, Mutex};
 use hyperbox_auth::{
     ClientError, Endpoints, GoogleClient, OAuth, Resource, SecretKind, Secrets, Tokens,
 };
-use hyperbox_core::contract::model::{Account, AccountId, CredentialRef, Issuer};
+use hyperbox_core::contract::model::{
+    Account, AccountId, CalendarBackend, CredentialRef, Issuer, MailBackend, ServiceConfig,
+};
 use hyperbox_core::contract::source::TokenSource;
 use hyperbox_core::contract::{BoxFuture, Error, Result};
-use hyperbox_gmail::DEFAULT_BASE_URL;
+use hyperbox_gmail::{DEFAULT_BASE_URL, calendar};
 
 use crate::lock;
 
@@ -25,6 +27,8 @@ pub struct Google {
     pub oauth: OAuth,
     /// The Gmail API root.
     pub api: String,
+    /// The Google Calendar root, for a calendar that uses the mail's sign-in.
+    pub calendar: String,
 }
 
 impl Google {
@@ -34,6 +38,7 @@ impl Google {
         Ok(Self {
             oauth: OAuth::new(client, Endpoints::google()).map_err(ClientUnavailable::Failed)?,
             api: DEFAULT_BASE_URL.to_owned(),
+            calendar: calendar::BASE_URL.to_owned(),
         })
     }
 
@@ -76,6 +81,17 @@ impl From<ClientUnavailable> for Error {
 pub fn signs_in_with_google(account: &Account) -> bool {
     matches!(account.mail.credential, CredentialRef::OAuth { .. })
         && account.profile.issuer() == Some(Issuer::Google)
+}
+
+/// Whether one Google consent can give the Account mail and calendar (ADR 0016 D7): it signs in
+/// with Google and reads over IMAP. An Account on the Gmail API keeps its legacy mail scope.
+pub fn takes_one_google_consent(account: &Account) -> bool {
+    signs_in_with_google(account) && matches!(account.mail.backend, MailBackend::Imap(_))
+}
+
+/// The Google calendar of an Account whose one consent gave mail and calendar.
+pub fn google_calendar_with_mail() -> ServiceConfig<CalendarBackend> {
+    ServiceConfig::new(CalendarBackend::GoogleApi, CredentialRef::SameAsMail)
 }
 
 /// The tokens of one OAuth Account's loop: the refresh token from the keyring on first use,

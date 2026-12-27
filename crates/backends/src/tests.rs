@@ -129,6 +129,7 @@ fn fake_google() -> Google {
     Google {
         oauth: OAuth::new(client, endpoints).unwrap(),
         api: "https://gmail.example.com".into(),
+        calendar: "https://calendar.example.com".into(),
     }
 }
 
@@ -268,6 +269,71 @@ fn a_connected_google_calendar_is_a_part_and_no_calendar_is_none() {
     let demo = Backends::new(None, Some(fake_google()));
     assert!(demo.calendar(&with_calendar).is_none());
     assert!(matches!(demo.build(&with_calendar), Err(Error::Invalid(_))));
+}
+
+/// One Google consent (ADR 0016 D7): the calendar reads with the mail's refresh token, and
+/// needs no calendar secret. A password never goes to Google's calendar.
+#[tokio::test]
+async fn a_calendar_with_the_mail_sign_in_uses_the_mail_refresh_token() {
+    use wiremock::matchers::{body_string_contains, method, path};
+    use wiremock::{Mock, MockServer, ResponseTemplate};
+
+    let server = MockServer::start().await;
+    Mock::given(method("POST"))
+        .and(path("/token"))
+        .and(body_string_contains("refresh_token=mail-refresh"))
+        .respond_with(ResponseTemplate::new(200).set_body_json(serde_json::json!({
+            "access_token": "one-access", "expires_in": 3599, "token_type": "Bearer",
+        })))
+        .expect(1)
+        .mount(&server)
+        .await;
+    Mock::given(method("GET"))
+        .and(path("/calendar/v3/users/me/calendarList"))
+        .and(wiremock::matchers::header(
+            "Authorization",
+            "Bearer one-access",
+        ))
+        .respond_with(ResponseTemplate::new(200).set_body_json(serde_json::json!({
+            "kind": "calendar#calendarList", "items": [{
+                "id": "team", "summary": "Team", "accessRole": "owner", "timeZone": "UTC"
+            }]
+        })))
+        .mount(&server)
+        .await;
+    let secrets = MemorySecrets::new();
+    let account = Account {
+        calendar: Some(google_calendar_with_mail()),
+        ..google_imap()
+    };
+    secrets
+        .store(account.id, SecretKind::RefreshToken, "mail-refresh")
+        .await
+        .unwrap();
+    let mut google = fake_google();
+    let mut endpoints = google.oauth.endpoints().clone();
+    endpoints.token = Url::parse(&format!("{}/token", server.uri())).unwrap();
+    let client = GoogleClient::new("fake-id.apps.example.com", Some("fake-secret".into())).unwrap();
+    google.oauth = OAuth::new(client, endpoints).unwrap();
+    google.calendar = server.uri();
+    let backends = Backends::new(Some(Arc::new(secrets)), Some(google));
+
+    assert_eq!(
+        Plan::of(&account).unwrap().calendar,
+        Some(Calendar::GoogleWithMail)
+    );
+    let engine = backends.build(&account).unwrap().calendar.unwrap();
+    assert_eq!(engine.calendars().await.unwrap()[0].name, "Team");
+    // The app's week read shares the access token: one refresh for both.
+    let week = backends.calendar(&account).unwrap();
+    assert_eq!(week.calendars().await.unwrap()[0].name, "Team");
+    server.verify().await;
+
+    let app_password = Account {
+        calendar: Some(google_calendar_with_mail()),
+        ..imap(ProfileId::Google, "imap.gmail.com", "smtp.gmail.com", false)
+    };
+    assert_eq!(Plan::of(&app_password).unwrap().calendar, None);
 }
 
 /// Records Hyperbox cannot use stop before any connect, with an error that is never retried.

@@ -9,8 +9,8 @@ use std::time::Duration;
 use base64::Engine;
 use base64::engine::general_purpose::URL_SAFE_NO_PAD;
 use hyperbox_auth::{
-    Endpoints, GMAIL_SCOPE, GoogleClient, GoogleOAuth, GoogleTokens, MemorySecrets, SecretKind,
-    Secrets, SignInFailure,
+    CALENDAR_EVENTS_SCOPE, CALENDAR_READONLY_SCOPE, Endpoints, GMAIL_SCOPE, GoogleClient,
+    GoogleOAuth, GoogleTokens, MemorySecrets, SecretKind, Secrets, SignInFailure,
 };
 use hyperbox_core::contract::model::AccountId;
 use hyperbox_core::contract::source::TokenSource;
@@ -106,7 +106,10 @@ async fn sign_in_trades_the_code_with_pkce() {
     let q = query(&consent);
     assert_eq!(q["client_id"], CLIENT_ID);
     assert_eq!(q["response_type"], "code");
-    assert_eq!(q["scope"], format!("openid email {GMAIL_SCOPE}"));
+    assert_eq!(
+        q["scope"],
+        format!("openid email {GMAIL_SCOPE} {CALENDAR_READONLY_SCOPE} {CALENDAR_EVENTS_SCOPE}")
+    );
     assert_eq!(q["code_challenge_method"], "S256");
     assert_eq!(q["access_type"], "offline");
     assert!(
@@ -181,6 +184,33 @@ async fn a_redirect_from_another_sign_in_gets_400_and_the_wait_goes_on() {
     assert_eq!(forged.0, 400);
     assert_eq!(real.0, 200);
     assert_eq!(grant.unwrap().refresh_token(), "refresh-1");
+}
+
+/// Google lets the person allow each permission on its own: mail is required, the calendar
+/// counts only when both of its permissions came.
+#[tokio::test]
+async fn a_sign_in_says_whether_the_calendar_came_with_it() {
+    let both = format!("{CALENDAR_READONLY_SCOPE} {CALENDAR_EVENTS_SCOPE}");
+    for (calendar, granted) in [
+        (both.as_str(), true),
+        (CALENDAR_READONLY_SCOPE, false),
+        (CALENDAR_EVENTS_SCOPE, false),
+        ("", false),
+    ] {
+        let server = MockServer::start().await;
+        Mock::given(method("POST"))
+            .respond_with(sign_in_tokens(&format!(
+                "openid email {GMAIL_SCOPE} {calendar}"
+            )))
+            .mount(&server)
+            .await;
+        let sign_in = oauth(&server).sign_in().await.unwrap();
+        let consent = Url::parse(sign_in.url()).unwrap();
+        let state = query(&consent)["state"].clone();
+        let url = redirect(&consent, &format!("state={state}&code=c"));
+        let (grant, _) = tokio::join!(sign_in.finish(), browser(&url));
+        assert_eq!(grant.unwrap().calendar(), granted, "{calendar}");
+    }
 }
 
 #[tokio::test]
@@ -587,7 +617,6 @@ async fn invalidating_the_current_token_refreshes_once_and_an_older_one_does_not
 
 #[tokio::test]
 async fn calendar_consent_requires_the_selected_account_and_calendar_permission() {
-    use hyperbox_auth::CALENDAR_READONLY_SCOPE;
     for (scope, address, verified, succeeds) in [
         (CALENDAR_READONLY_SCOPE, "P@example.com", true, true),
         (CALENDAR_READONLY_SCOPE, "other@example.com", true, false),

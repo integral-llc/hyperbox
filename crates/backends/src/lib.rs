@@ -37,6 +37,7 @@ use hyperbox_core::contract::model::{
 use hyperbox_core::contract::session::Session;
 use hyperbox_core::contract::source::{MailSource, MailSubmission, PasswordSource, TokenSource};
 use hyperbox_core::contract::{BoxFuture, Error, Result};
+use hyperbox_gmail::calendar::BASE_URL as CALENDAR_BASE_URL;
 use hyperbox_gmail::{DEFAULT_BASE_URL, GmailSource, SendAs};
 use hyperbox_graph::{ConsentPage, Graph, GraphMail, MailboxLimit};
 use hyperbox_imap::setup::gmail_settings;
@@ -49,7 +50,10 @@ use consent::{Consent, GraphSubmission};
 use fallback::FallbackSubmission;
 pub use fastmail::{Fastmail, fastmail_settings};
 use google::{AccountTokens, ResourceTokens};
-pub use google::{ClientUnavailable, Google, signs_in_with_google};
+pub use google::{
+    ClientUnavailable, Google, google_calendar_with_mail, signs_in_with_google,
+    takes_one_google_consent,
+};
 pub use google_calendar::{GoogleCalendars, ReadSession, Readers, Writers};
 use hyperbox_imap::Fingerprint;
 pub use microsoft::{
@@ -407,6 +411,21 @@ impl Backends {
     ) -> Option<Arc<dyn CalendarSource>> {
         match calendar {
             Calendar::Google => self.calendars.source(account.id, &account.address),
+            Calendar::GoogleWithMail => {
+                let base = self
+                    .google()
+                    .map_or(CALENDAR_BASE_URL.to_owned(), |g| g.calendar);
+                match self
+                    .calendars
+                    .mail_source(account.id, &account.address, tokens()?, &base)
+                {
+                    Ok(source) => Some(source),
+                    Err(e) => {
+                        log::warn!("account {} cannot read its calendar: {e}", account.id.0);
+                        None
+                    }
+                }
+            }
             Calendar::Graph => match self.graph(account, tokens()?) {
                 Ok(source) => Some(Arc::new(source)),
                 Err(e) => {
@@ -644,7 +663,10 @@ enum SignIn {
 
 #[derive(Debug, Clone, PartialEq, Eq)]
 enum Calendar {
+    /// Google's calendar with its own read and write grants.
     Google,
+    /// Google's calendar with the mail's refresh token.
+    GoogleWithMail,
     /// The primary calendar on Microsoft Graph, with the mail's refresh token.
     Graph,
     /// The CalDAV home, the login name, what it signs in with, and the server's quirks as
@@ -736,6 +758,10 @@ impl Plan {
     fn calendar(account: &Account) -> Option<Calendar> {
         let calendar = account.calendar.as_ref()?;
         match &calendar.backend {
+            // The mail's secret opens it only when that is a Google sign-in, never a password.
+            CalendarBackend::GoogleApi if calendar.credential == CredentialRef::SameAsMail => {
+                signs_in_with_google(account).then_some(Calendar::GoogleWithMail)
+            }
             CalendarBackend::GoogleApi => Some(Calendar::Google),
             // A Microsoft token goes only to Microsoft: the mail must sign in with Microsoft.
             CalendarBackend::Graph => (calendar.credential == CredentialRef::SameAsMail

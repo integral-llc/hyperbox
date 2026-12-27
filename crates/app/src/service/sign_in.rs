@@ -22,7 +22,9 @@ use hyperbox_auth::{
     MICROSOFT_CLIENT_ID_VAR, OAuth, SecretKind, Secrets, SignInFailure, Tokens, grants,
     refusal_code,
 };
-use hyperbox_backends::{ClientUnavailable, signs_in_with_google, signs_in_with_microsoft};
+use hyperbox_backends::{
+    ClientUnavailable, google_calendar_with_mail, signs_in_with_google, signs_in_with_microsoft,
+};
 use hyperbox_core::contract::Error;
 use hyperbox_core::contract::model::{Account, AccountId, Issuer, MailBackend};
 use hyperbox_sync::DEFAULT_POLL;
@@ -390,6 +392,17 @@ impl Service {
         id: AccountId,
         browser: impl FnOnce(&str) + Send,
     ) -> impl Future<Output = std::result::Result<Account, SignInError>> + Send {
+        let sign_in = self.sign_in_again(id, browser);
+        async move { sign_in.await.map(|(account, _)| account) }
+    }
+
+    /// [`Service::reconnect`], and whether the grant gave the Google calendar too
+    /// ([`Grant::calendar`]).
+    pub(super) fn sign_in_again(
+        &self,
+        id: AccountId,
+        browser: impl FnOnce(&str) + Send,
+    ) -> impl Future<Output = std::result::Result<(Account, bool), SignInError>> + Send {
         let mut ticket = self.sign_in.begin();
         async move {
             let secrets = self.keyring()?;
@@ -429,14 +442,16 @@ impl Service {
                 .account(id)
                 .ok_or_else(|| Error::NotFound("This account is removed.".into()))?;
             ticket.commit()?;
-            self.reconnected(account, &secrets, oauth, grant).await
+            let calendar = grant.calendar();
+            let account = self.reconnected(account, &secrets, oauth, grant).await?;
+            Ok((account, calendar))
         }
     }
 
     /// Saves the new grant of a signed-in-again Account and resumes its loop.
     async fn reconnected(
         &self,
-        account: Account,
+        mut account: Account,
         secrets: &Arc<dyn Secrets>,
         oauth: OAuth,
         grant: Grant,
@@ -453,8 +468,16 @@ impl Service {
             self.forget_other_clients(id, secrets.as_ref(), oauth.client_id())
                 .await;
         }
+        let moved = grant.calendar() && self.calendar_moves_to_mail(&mut account).await;
         let tokens = Arc::new(Tokens::from_grant(oauth, grant).saving_to(Arc::clone(secrets), id));
         if self.backends.signed_in(id, Arc::clone(&tokens)) {
+            if moved
+                && let Err(e) = self
+                    .engine
+                    .set_calendar_source(id, self.backends.calendar(&account))
+            {
+                log::warn!("the calendar does not sync until the next start: {e}");
+            }
             self.engine.wake(id);
             // The new grant can fix a block (a Microsoft grant without `Mail.Send` blocks
             // Submit), and `wake` never tries a blocked service (contract v14d).
@@ -466,8 +489,33 @@ impl Service {
             self.backends.signed_in(id, tokens);
             self.engine.start(id, session, DEFAULT_POLL)?;
         }
+        if moved {
+            // Last: the loop on the old grants is gone, so it never reports their end.
+            self.end_calendar_grants(id, secrets.as_ref(), &grants::CALENDAR)
+                .await;
+        }
         super::graph_move::after_sign_in(&account);
         Ok(account)
+    }
+
+    /// Records that the Account's calendar opens with its new mail grant (ADR 0016 D7). `false`
+    /// when it does already, or when the save fails: mail works, and the calendar stays as it
+    /// was.
+    async fn calendar_moves_to_mail(&self, account: &mut Account) -> bool {
+        let calendar = Some(google_calendar_with_mail());
+        if account.calendar == calendar {
+            return false;
+        }
+        let updated = Account {
+            calendar,
+            ..account.clone()
+        };
+        if let Err(e) = self.save_accounts(vec![updated.clone()]).await {
+            log::warn!("cannot save the calendar of the new sign-in: {e}");
+            return false;
+        }
+        *account = updated;
+        true
     }
 
     /// Removes the Account's calendar grants that an earlier Google client issued: Google
@@ -482,10 +530,20 @@ impl Service {
                 return;
             }
         };
+        self.end_calendar_grants(id, secrets, &dead).await;
+    }
+
+    /// Ends the Account's sessions on its own calendar grants, and removes `kinds` of them.
+    async fn end_calendar_grants(
+        &self,
+        id: AccountId,
+        secrets: &dyn Secrets,
+        kinds: &[SecretKind],
+    ) {
         let calendars = self.backends.calendars();
         calendars.lock_readers().await.retire(id).await;
         calendars.lock_writers().await.retire(id).await;
-        for kind in dead {
+        for &kind in kinds {
             if let Err(e) = grants::forget(secrets, id, kind).await {
                 log::warn!("cannot remove an old calendar grant: {e}");
             }

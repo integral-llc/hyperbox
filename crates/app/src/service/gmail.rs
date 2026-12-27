@@ -13,7 +13,7 @@
 use std::future::Future;
 
 use hyperbox_auth::{Grant, OAuth};
-use hyperbox_backends::{SYNC_DAYS, SyncWindow};
+use hyperbox_backends::{SYNC_DAYS, SyncWindow, google_calendar_with_mail};
 use hyperbox_core::contract::model::{
     Account, AccountId, CredentialRef, GrantId, MailSemantics, ProfileId,
 };
@@ -30,7 +30,7 @@ pub const BROWSER_TEXT: &str =
 pub const WAITING_TEXT: &str = "Waiting for Google…";
 
 /// A new Gmail Account (id 0 until the store saves it): Gmail over IMAP and SMTP with a Google
-/// sign-in, Gmail labels, and the first sync window.
+/// sign-in, Gmail labels, and the first sync window. Its calendar comes from the grant.
 pub(crate) fn google_account(address: String, name: String, tone: u8) -> Account {
     let imap = gmail_settings(&address);
     let (mail, submit) = imap.services(CredentialRef::OAuth {
@@ -102,7 +102,8 @@ impl Service {
             }
             ticket.commit()?;
             let (name, tone) = self.new_account_look(&address, "Gmail");
-            let account = google_account(address, name, tone);
+            let mut account = google_account(address, name, tone);
+            account.calendar = grant.calendar().then(google_calendar_with_mail);
             self.add_signed_in(account, &secrets, oauth, grant).await
         }
     }
@@ -161,8 +162,8 @@ pub(super) mod tests {
     use std::time::{Duration, Instant};
 
     use hyperbox_auth::{
-        ClientError, Endpoints, GMAIL_SCOPE, GoogleClient, MICROSOFT, MemorySecrets, OAuthClient,
-        SecretKind, Secrets,
+        CALENDAR_EVENTS_SCOPE, CALENDAR_READONLY_SCOPE, ClientError, Endpoints, GMAIL_SCOPE,
+        GoogleClient, MICROSOFT, MemorySecrets, OAuthClient, SecretKind, Secrets,
     };
     use std::collections::HashMap;
 
@@ -325,6 +326,7 @@ pub(super) mod tests {
         Google {
             oauth: OAuth::new(client, endpoints).unwrap(),
             api: server.uri(),
+            calendar: server.uri(),
         }
     }
 
@@ -642,6 +644,219 @@ pub(super) mod tests {
         assert!(saved.iter().any(|a| a.address == ADDRESS));
         let stored = std::fs::read(test.dir.join("mail.sqlite")).unwrap();
         assert!(!stored.windows(9).any(|w| w == b"refresh-1"));
+    }
+
+    /// The code exchange gives mail and both calendar permissions.
+    async fn exchange_with_calendar(server: &MockServer, refresh_token: &str) {
+        trade(
+            server,
+            ok(json!({
+                "access_token": "access-signed-in",
+                "expires_in": 3599,
+                "refresh_token": refresh_token,
+                "token_type": "Bearer",
+                "scope": format!(
+                    "{GMAIL_SCOPE} {CALENDAR_READONLY_SCOPE} {CALENDAR_EVENTS_SCOPE} openid \
+                     https://www.googleapis.com/auth/userinfo.email"
+                ),
+            })),
+        )
+        .await;
+        Mock::given(method("GET"))
+            .and(path("/calendar/v3/users/me/calendarList"))
+            .and(wiremock::matchers::header(
+                "Authorization",
+                "Bearer access-signed-in",
+            ))
+            .respond_with(ok(json!({
+                "kind": "calendar#calendarList", "items": [{
+                    "id": "team", "summary": "Team", "accessRole": "owner", "timeZone": "UTC"
+                }]
+            })))
+            .mount(server)
+            .await;
+    }
+
+    impl Test {
+        fn calendar_secrets(&self, id: AccountId) -> Vec<Option<String>> {
+            self.block_on(async {
+                let mut found = Vec::new();
+                for kind in hyperbox_auth::grants::CALENDAR {
+                    found.push(self.secrets.load(id, kind).await.unwrap());
+                }
+                found
+            })
+        }
+
+        /// The calendar names, read as the Account's record says.
+        fn calendar_names(&self, id: AccountId) -> Vec<String> {
+            let account = self.service.account(id).unwrap();
+            let source = self.service.backends.calendar(&account).unwrap();
+            self.block_on(source.calendars())
+                .unwrap()
+                .into_iter()
+                .map(|c| c.name)
+                .collect()
+        }
+    }
+
+    #[test]
+    fn one_google_consent_adds_mail_and_calendar() {
+        let test = Test::start("one-consent", LONG, |rt, server, _, _| {
+            rt.block_on(async {
+                exchange_with_calendar(server, "refresh-1").await;
+                userinfo(server, ADDRESS).await;
+            });
+        });
+        let s = &test.service;
+        let (open, opened) = opener();
+        let (added, _) = test.block_on(async {
+            tokio::join!(
+                s.add_gmail_account(None, open),
+                browser(opened, "code=fake")
+            )
+        });
+        let account = added.unwrap();
+
+        assert_eq!(account.calendar, Some(google_calendar_with_mail()));
+        assert_eq!(test.calendar_names(account.id), ["Team"]);
+        assert_eq!(test.refresh_token(account.id).as_deref(), Some("refresh-1"));
+        assert_eq!(test.calendar_secrets(account.id), [None, None]);
+        let saved = test
+            .block_on(s.engine.read(|store| store.accounts()))
+            .unwrap();
+        assert_eq!(saved[0].calendar, account.calendar);
+    }
+
+    /// A sign-in again moves an account with its own calendar grants to the one grant.
+    #[test]
+    fn signing_in_again_replaces_the_calendar_grants() {
+        let mut id = AccountId(0);
+        let test = Test::start("one-consent-again", LONG, |rt, server, dir, secrets| {
+            let account = Account {
+                calendar: Some(ServiceConfig::google_calendar()),
+                ..google_account(ADDRESS.into(), "Gmail".into(), 1)
+            };
+            id = save(rt, dir, secrets, account, Some("old"));
+            rt.block_on(async {
+                for kind in hyperbox_auth::grants::CALENDAR {
+                    hyperbox_auth::grants::keep(
+                        secrets.as_ref(),
+                        id,
+                        kind,
+                        "old-calendar",
+                        "fake-id.apps.example.com",
+                    )
+                    .await
+                    .unwrap();
+                }
+                refresh(server, "old", revoked()).await;
+                exchange_with_calendar(server, "new").await;
+                userinfo(server, ADDRESS).await;
+            });
+        });
+        let s = &test.service;
+        let (open, opened) = opener();
+        let (again, _) = test
+            .block_on(async { tokio::join!(s.reconnect(id, open), browser(opened, "code=fake")) });
+
+        let calendar = Some(google_calendar_with_mail());
+        assert_eq!(again.unwrap().calendar, calendar);
+        assert_eq!(s.account(id).unwrap().calendar, calendar);
+        assert_eq!(test.refresh_token(id).as_deref(), Some("new"));
+        assert_eq!(test.calendar_secrets(id), [None, None]);
+        assert_eq!(test.calendar_names(id), ["Team"]);
+    }
+
+    /// The person leaves the calendar unchecked: mail works with the new grant, and the
+    /// calendar keeps the grants it has.
+    #[test]
+    fn signing_in_again_without_the_calendar_keeps_its_grants() {
+        let mut id = AccountId(0);
+        let test = Test::start("mail-only-again", LONG, |rt, server, dir, secrets| {
+            let account = Account {
+                calendar: Some(ServiceConfig::google_calendar()),
+                ..google_account(ADDRESS.into(), "Gmail".into(), 1)
+            };
+            id = save(rt, dir, secrets, account, Some("old"));
+            rt.block_on(async {
+                for kind in hyperbox_auth::grants::CALENDAR {
+                    secrets.store(id, kind, "old-calendar").await.unwrap();
+                }
+                refresh(server, "old", revoked()).await;
+                code_exchange(server, "new").await;
+                userinfo(server, ADDRESS).await;
+            });
+        });
+        let s = &test.service;
+        let (open, opened) = opener();
+        let (again, _) = test
+            .block_on(async { tokio::join!(s.reconnect(id, open), browser(opened, "code=fake")) });
+        assert_eq!(
+            again.unwrap().calendar,
+            Some(ServiceConfig::google_calendar())
+        );
+        let kept = Some("old-calendar".to_owned());
+        assert_eq!(test.calendar_secrets(id), [kept.clone(), kept]);
+    }
+
+    /// "Connect" in the calendar, for a Google account that has only mail: one consent, and
+    /// saving an event asks for nothing more.
+    #[test]
+    fn connecting_the_calendar_of_a_google_sign_in_is_one_consent() {
+        let mut id = AccountId(0);
+        let test = Test::start("connect-one", LONG, |rt, server, dir, secrets| {
+            let account = google_account(ADDRESS.into(), "Gmail".into(), 1);
+            id = save(rt, dir, secrets, account, Some("old"));
+            rt.block_on(async {
+                refresh(server, "old", revoked()).await;
+                exchange_with_calendar(server, "new").await;
+                userinfo(server, ADDRESS).await;
+            });
+        });
+        let s = &test.service;
+        let (_cancel, cancelled) = oneshot::channel();
+        let (open, opened) = opener();
+        let (connected, _) = test.block_on(async {
+            tokio::join!(
+                s.sign_in_with_calendar(id, open, cancelled),
+                browser(opened, "code=fake")
+            )
+        });
+        assert!(connected.unwrap());
+        assert_eq!(test.calendar_names(id), ["Team"]);
+        assert_eq!(test.calendar_secrets(id), [None, None]);
+    }
+
+    #[test]
+    fn connecting_the_calendar_reports_an_unchecked_calendar_and_a_cancel() {
+        let mut id = AccountId(0);
+        let test = Test::start("connect-refused", LONG, |rt, server, dir, secrets| {
+            let account = google_account(ADDRESS.into(), "Gmail".into(), 1);
+            id = save(rt, dir, secrets, account, Some("old"));
+            rt.block_on(async {
+                refresh(server, "old", revoked()).await;
+                code_exchange(server, "new").await;
+                userinfo(server, ADDRESS).await;
+            });
+        });
+        let s = &test.service;
+        let (_cancel, cancelled) = oneshot::channel();
+        let (open, opened) = opener();
+        let (unchecked, _) = test.block_on(async {
+            tokio::join!(
+                s.sign_in_with_calendar(id, open, cancelled),
+                browser(opened, "code=fake")
+            )
+        });
+        assert!(unchecked.is_err());
+        assert_eq!(s.account(id).unwrap().calendar, None);
+
+        let (cancel, cancelled) = oneshot::channel();
+        cancel.send(()).unwrap();
+        let (open, _opened) = opener();
+        let stopped = test.block_on(s.sign_in_with_calendar(id, open, cancelled));
+        assert!(!stopped.unwrap());
     }
 
     #[test]
