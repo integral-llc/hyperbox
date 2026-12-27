@@ -9,11 +9,12 @@ export MACOSX_DEPLOYMENT_TARGET := '15.0'
 # .cargo/config.toml asks for sccache; one checkout on one Mac does not need it.
 export CARGO_BUILD_RUSTC_WRAPPER := env('CARGO_BUILD_RUSTC_WRAPPER', '')
 
-# "-" is an ad hoc signature: macOS then asks for Keychain access again after each deploy.
+# "-" is an ad hoc signature.
 sign_identity := env('HYPERBOX_SIGN_IDENTITY', '-')
 binary := justfile_directory() / 'target/release/hyperbox'
 staged := justfile_directory() / 'target/deploy/Hyperbox.app'
 installed := '/Applications/Hyperbox.app'
+pack_dir := env('HYPERBOX_PACK_DIR', home_directory() / 'tmp')
 
 _default:
     @just --list
@@ -81,3 +82,28 @@ deploy: _not-running bundle
     [ -d "$home" ] || mkdir -m 700 "$home"
     [ -e "$home/analytics.json" ] || echo '{"enabled":false}' > "$home/analytics.json"
     echo "installed $app"
+
+# Make one zip of the installed app and the profile (mail, settings, passwords) for another Mac
+pack: _not-running
+    #!/usr/bin/env bash
+    set -euo pipefail
+    umask 077
+    app='{{ installed }}'
+    profile="$HOME/.hyperbox"
+    zip="{{ pack_dir }}/Hyperbox-pack.zip"
+    [ -d "$app" ] || { echo "Hyperbox is not installed: run just deploy" >&2; exit 1; }
+    [ -d "$profile" ] || { echo "no profile at $profile" >&2; exit 1; }
+    work=$(mktemp -d)
+    trap 'rm -rf "$work"' EXIT
+    pack="$work/Hyperbox-pack"
+    mkdir -p "$pack" "$(dirname "$zip")"
+    ditto "$app" "$pack/Hyperbox.app"
+    # Sockets and locks belong to a running app; tar leaves sockets out.
+    mkdir "$pack/profile"
+    tar -C "$profile" --exclude '*.lock' --exclude '*.sock' -cf - . | tar -C "$pack/profile" -xpf -
+    cp packaging/macos/install-pack.sh "$pack/install.sh"
+    uname -m > "$pack/arch"
+    ditto -c -k --keepParent "$pack" "$zip.new"
+    mv -f "$zip.new" "$zip"
+    echo "packed $zip ($(du -h "$zip" | cut -f1)). It holds your passwords: delete it after the move."
+    echo "On the other Mac: unzip it, then run: bash Hyperbox-pack/install.sh"
