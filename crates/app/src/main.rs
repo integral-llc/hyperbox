@@ -50,6 +50,7 @@ fn main() {
     // SAFETY: no other thread exists yet.
     unsafe {
         hyperbox::configure_rendering();
+        hyperbox::configure_collector();
         hyperbox::platform::configure_qt(platform);
     }
     // Real mail by default; `--demo` shows the demo Accounts (never touching real data).

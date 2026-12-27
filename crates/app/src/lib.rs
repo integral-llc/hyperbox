@@ -106,6 +106,21 @@ pub unsafe fn configure_rendering() {
     }
 }
 
+/// Makes Qt collect QML garbage in one go, not in steps between frames. Qt 6.12.0's stepwise
+/// collector can drop the functions and properties of an object that is still in use, when the
+/// object was made while a collection ran (QTBUG-152364): a click on such an object does nothing
+/// until its page is made again. One collection takes longer than a step, but it runs seldom. A
+/// limit the user sets with `QV4_GC_TIMELIMIT` wins.
+///
+/// # Safety
+/// Sets an environment variable: call it before any other thread starts.
+pub unsafe fn configure_collector() {
+    if std::env::var_os("QV4_GC_TIMELIMIT").is_none() {
+        // SAFETY: the caller promises that no other thread runs yet.
+        unsafe { platform::set_qt_env("QV4_GC_TIMELIMIT", "0") };
+    }
+}
+
 /// Whether this run draws with the processor (`QT_QUICK_BACKEND=software`): the person's choice, or
 /// a start after the graphics failed (`graphics`).
 fn software_rendering() -> bool {

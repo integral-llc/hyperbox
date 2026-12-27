@@ -22,6 +22,7 @@ fn main() {
     // which). Qt logs go to stderr, not the journal.
     // SAFETY: no other thread exists yet.
     unsafe {
+        hyperbox::configure_collector();
         // `HYPERBOX_CAPTURE_PLATFORM=wayland` runs on a real compositor instead, such as a headless
         // Weston, for what the offscreen platform cannot show (a real GPU, the desktop's scale).
         let platform =

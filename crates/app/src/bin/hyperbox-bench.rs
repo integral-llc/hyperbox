@@ -21,6 +21,7 @@ fn main() {
     // SAFETY: no other thread exists yet.
     unsafe {
         hyperbox::configure_rendering();
+        hyperbox::configure_collector();
         hyperbox::platform::configure_controls_style(hyperbox::platform::current());
         hyperbox::platform::set_qt_env("QT_FORCE_STDERR_LOGGING", "1");
         std::env::set_var(
