@@ -1,4 +1,4 @@
-# Local macOS builds of Hyperbox for this Mac: no self-updater, no usage data.
+# Local macOS builds of Hyperbox for this Mac: no self-updater, no usage data. Its QML tests: test-ui.
 # Needs Rust, `brew install just icu4c` and Qt from Qt's own builds in ~/Qt (docs/release.md, "On a
 # Mac by hand"; Homebrew's Qt crashes QML).
 
@@ -82,6 +82,30 @@ deploy: _not-running bundle
     [ -d "$home" ] || mkdir -m 700 "$home"
     [ -e "$home/analytics.json" ] || echo '{"enabled":false}' > "$home/analytics.json"
     echo "installed $app"
+
+# Run the QML tests in Docker, with no window on the screen: all, some (tst_Reader ...) or --changed
+test-ui *tests='--all':
+    #!/usr/bin/env bash
+    set -euo pipefail
+    docker info >/dev/null 2>&1 || { echo "Start Docker, then run just test-ui again." >&2; exit 1; }
+    docker build -q -t hyperbox-ui-tests packaging/ui-tests >/dev/null
+    # The tests read a copy: a folder of the Mac ignores case in Docker, and the scan for other mail
+    # apps then finds org.mozilla.Thunderbird twice. The memory limit ends a run that needs too much
+    # before it takes from other containers; the job counts fit in it. The volume keeps the copy,
+    # the crates and target/ for the next run.
+    docker run --rm --init --memory=3500m --cpus=8 \
+      -v '{{ justfile_directory() }}:/checkout:ro' -v hyperbox-ui-tests:/cache \
+      -e CARGO_BUILD_JOBS=3 -e HYPERBOX_QML_JOBS=5 hyperbox-ui-tests bash -euc '
+        rsync -a --delete --exclude=/target --exclude=/.claude --exclude=/.env /checkout/ src/
+        cd src
+        python3 tools/hb.py build capture
+        # remote_content draws mail in the same tool, so it needs this display too.
+        [ "$*" != --all ] || cargo build --locked -q -p hyperbox --test remote_content
+        status=0
+        xvfb-run -a -s "-screen 0 1920x1200x24" python3 tools/hb.py qmltest "$@" --retry || status=1
+        [ "$*" != --all ] || xvfb-run -a dbus-run-session --config-file=tools/dbus/session.conf -- \
+          cargo test --locked -q -p hyperbox --test remote_content || status=1
+        exit $status' test-ui {{ tests }}
 
 # Make one zip of the installed app and the profile (mail, settings, passwords) for another Mac
 pack: _not-running

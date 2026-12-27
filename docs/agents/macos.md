@@ -16,7 +16,7 @@
 
 ## Run and check on the Mac
 - A shell over SSH is not in the GUI session. Run `screencapture`, `open` and the app through the GUI session (`launchctl asuser 501 …` with root, or `launchctl bootstrap gui/501` without). The Keychain answers "User interaction is not allowed" outside it.
-- QML tests on the Mac need `HYPERBOX_CAPTURE_PLATFORM=cocoa` (the offscreen platform has no OpenGL there).
+- Run QML tests on the Mac with `just test-ui` (all of them), `just test-ui tst_Name` or `just test-ui --changed`: Docker, off screen (`packaging/ui-tests/Dockerfile`). The offscreen platform has no OpenGL on macOS, so `hb.py qmltest` there needs `HYPERBOX_CAPTURE_PLATFORM=cocoa`, and its windows take the focus from the person at the Mac: only for a test of macOS itself, and ask first.
 - Never send a system key to the Mac in a test (Command Shift Q, Command Tab, Command Space, the screenshot keys): a test Command Shift Q logged the owner out. The keymap refuses these keys (`crates/keymap/src/system.rs`).
 - Never drive the owner's pointer or use System Events (it asks for Accessibility).
 - The system save and open panels run in another process: code in the app cannot press their buttons. Use a click over VNC, with the owner's permission.
