@@ -178,11 +178,15 @@ Item {
                   week.forceActiveFocus()
                   input.keyClick(Qt.Key_D, Qt.NoModifier, -1)
                   test.check(week.viewMode === "day", "D opens day")
-                  const side = test.find(week, item => item.objectName === "calendarWeekSidebar")
                   const dayButton = test.dayButton
                   test.check(dayButton(12,10)?.within && !dayButton(11,10)?.within, "Day highlights only the chosen date")
                   input.keyClick(Qt.Key_M, Qt.NoModifier, -1)
                   test.check(week.viewMode === "month", "M opens month")
+              } },
+            { what: "the month's marks show", until: () => test.dayButton(22, 10)?.count === 1,
+              then: () => {
+                  const side = test.find(week, item => item.objectName === "calendarWeekSidebar")
+                  const dayButton = test.dayButton
                   test.check(week.week.startDate === "2026-10-26" && side.monthShown.getMonth() === 10 && dayButton(30,10)?.within
                       && !dayButton(31,9)?.within && dayButton(22,10)?.count === 1 && dayButton(23,10)?.count === 1,
                       "Month follows November focus with scoped busy marks across the entire grid")

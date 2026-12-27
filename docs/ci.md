@@ -61,8 +61,6 @@ QML tests take these marks in their first lines:
     Outbox in 4 runs of 6 (the undo toast shows; the focus is on a thread row).
   - `tst_SettingsSending`: on the CI runner's slower cores, Make a signature opens no window in
     5 runs of 6, even in 10 s.
-  - `tst_ThreadFold`: at reduced motion, Show more scrolls before the page grows, so the first
-    new row is cut, and one wheel notch moves about 123 px too far while older cards are made.
 
 ## CI (`.github/workflows/ci.yml`)
 

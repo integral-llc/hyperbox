@@ -818,6 +818,11 @@ ColumnLayout {
         const top = y - root.mapToItem(flickable.contentItem, 0, 0).y
         let low = 0
         let high = cardItems.count - 1
+        // Older cards made in this frame wait at the top for the layout, over the cards whose place
+        // they take: such a card has no place yet, and a page that holds it jumps by its height.
+        while (low < high && cardItems.itemAt(low + 1).y < cardItems.itemAt(low).y + cardItems.itemAt(low).height) low++
+        // No card has a place yet (the thread just opened): the first one stays at the top.
+        if (low === high) low = 0
         while (low < high) {
             const mid = (low + high) >> 1
             const item = cardItems.itemAt(mid)
@@ -1390,7 +1395,7 @@ ColumnLayout {
                         scrollBy = by
                         handoff = ring
                         if (!animate) {
-                            if (f && by > 0) f.contentY += by
+                            scroll()
                             return
                         }
                         progress = 0

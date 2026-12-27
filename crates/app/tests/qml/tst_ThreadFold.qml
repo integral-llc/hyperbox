@@ -1,4 +1,3 @@
-// quarantine: at reduced motion, Show more scrolls before the page grows (the first new row is cut), and one wheel notch moves about 123 px too far while older cards are made
 import QtQuick
 import QtQuick.Layouts
 import QtTest
@@ -153,14 +152,15 @@ Item {
         }
     }
 
-    // Each step waits until its condition holds (at most 3 s), then until it held for `wait` ms.
+    // Each step waits until its condition holds (at most 9 s: 200 cards take long on a busy
+    // machine), then until it held for `wait` ms.
     // Both in animation time, not in the driver's ticks.
     property real readySince: -1
     property real heldSince: -1
     function ready(ok, wait = 0) {
         if (readySince < 0) readySince = now
         if (!ok) {
-            if (now - readySince > 3000) throw new Error("never became ready")
+            if (now - readySince > 9000) throw new Error("never became ready")
             heldSince = -1
             return false
         }
@@ -352,10 +352,11 @@ Item {
             { until: () => ready(stack.firstCard === 0, 100), then: () => {
                 check(Math.abs(topOf(below) - foldTop) < 0.5, "the card at the top stays while older cards are made above it: "
                       + foldTop + " → " + topOf(below))
-                // A wheel notch while older cards are made: the page moves one notch, no more.
+                // A wheel notch while older cards are made, once the thread shows: the page moves one
+                // notch, no more.
                 open(900, thread(2000, 200).map(m => Object.assign(m, { unread: true })))
                 pane.follow()
-                test.midBuild = { until: () => stack.newestCard !== null && stack.firstCard > 60, then: () => {
+                test.midBuild = { until: () => stack.newestCard?.y > 0 && stack.firstCard > 60, then: () => {
                     test.below = stack.itemAt(pane.flickable.contentY + 1)
                     test.foldTop = topOf(below)
                     wheel(120)

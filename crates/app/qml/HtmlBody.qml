@@ -189,9 +189,13 @@ Item {
     // (it is 200 px wide before), and a page taken from the pool or made before laid out at that
     // width, then again at the real one (a jump of 228 px for a newsletter).
     property bool placed: false
+    // The frame that was on its way as this body was made can end first: only one that began after
+    // the layout ran with this body counts.
+    property bool laidOut: false
     Connections {
         target: root.placed ? null : root.Window.window
-        function onFrameSwapped() { root.placed = true }
+        function onAfterAnimating() { root.laidOut = true }
+        function onFrameSwapped() { if (root.laidOut) root.placed = true }
     }
     // With a reader, the page goes with the request (the card's message went); a body given its
     // document directly follows `near`.
