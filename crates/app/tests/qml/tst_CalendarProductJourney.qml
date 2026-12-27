@@ -184,7 +184,7 @@ Item {
                   test.createdKey = details.event.key
                   return test.click(test.button(details.contentItem,"Edit event"))
               } },
-            { what: "the editor renames, adds guests and Meet, and saves", until: () => {
+            { what: "the editor renames, adds guests and Meet", until: () => {
                   const editor = test.popups().editor
                   if (!editor?.opened) return false
                   const anchor = test.eventAnchor
@@ -199,8 +199,12 @@ Item {
                       test.enterText(email)
                       input.keyClick(Qt.Key_Return, Qt.NoModifier, -1)
                   }
-                  if (!test.click(test.button(editor.contentItem, "Add Google Meet"))) return false
-                  const save = test.named(editor.contentItem, "saveEditedEvent")
+                  return test.click(test.button(editor.contentItem, "Add Google Meet"))
+              } },
+            // On its own, after the layout: in the same turn as the guests and Meet, the click closed
+            // the editor and saved nothing.
+            { what: "it saves", until: () => {
+                  const save = test.named(test.popups().editor.contentItem, "saveEditedEvent")
                   if (!test.check(save.text === "Save & send updates", "edit does not disclose invitations")) return false
                   return test.click(save)
               } },

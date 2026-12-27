@@ -41,13 +41,22 @@ Item {
         for (let i = 0; i < pane.data.length; i++)
             if (pane.data[i] instanceof YAnimator) glideMotion = pane.data[i]
     }
-    // The references start in the GUI step that starts the glide (the page's layout pass).
+    // The references start in the GUI step that starts the glide (the page's layout pass), and
+    // the late one is read as the glide ends: a step that runs late on a busy machine is too late.
     property bool timing: false
+    property bool endedBeforeLate: false
+    // A glide this slow is still at its start when a busy machine takes the picture.
+    readonly property int slow: 60000
+    // Long enough that a late frame fits in the tenth between the glide's end and a reference's.
+    readonly property int timed: 2000
     Connections {
         target: test.glideMotion
-        enabled: test.timing
         function onRunningChanged() {
-            if (!test.glideMotion.running) return
+            if (!test.glideMotion.running) {
+                test.endedBeforeLate = lateEnd.running
+                return
+            }
+            if (!test.timing) return
             test.timing = false
             earlyEnd.duration = 0.9 * test.glideMotion.duration
             lateEnd.duration = 1.1 * test.glideMotion.duration
@@ -76,8 +85,7 @@ Item {
                   test.markAt = test.markOnScreen()
                   test.check(test.markAt > 0, "the mark shows")
                   const y = test.scroll.contentY
-                  pane.glideNextClamp(Theme.spring.smooth.curve, Theme.spring.smooth.duration)
-                  test.timing = true
+                  pane.glideNextClamp(Theme.spring.smooth.curve, test.slow)
                   last.implicitHeight = 300
                   test.clampedBy = y
               } },
@@ -86,14 +94,22 @@ Item {
                   test.clampedBy -= test.scroll.contentY
                   test.check(test.clampedBy === 200, "the scroll position clamps by 200, got " + test.clampedBy)
                   test.check(test.glideMotion.from === -200 && test.glideMotion.to === 0, "the glide runs from -200 to 0, got " + test.glideMotion.from)
-                  test.check(test.glideMotion.duration === Theme.spring.smooth.duration
+                  test.check(test.glideMotion.duration === test.slow
                              && test.glideMotion.easing.bezierCurve.join() === Theme.spring.smooth.curve.join(), "the glide runs on the step's curve and duration")
                   const now = test.markOnScreen()
                   test.check(Math.abs(now - test.markAt) < 30, "the content stays where it was (the clamp would move it 200 px): " + test.markAt + " then " + now)
+                  pane.stopGlide()
+                  last.implicitHeight = 500
               } },
-            { what: "the glide ends on time", layout: false, until: () => !test.glideMotion.running,
+            { what: "at the longer page's end", then: () => test.toEnd() },
+            { what: "it gets shorter again, for a glide to time", then: () => {
+                  pane.glideNextClamp(Theme.spring.smooth.curve, test.timed)
+                  test.timing = true
+                  last.implicitHeight = 300
+              } },
+            { what: "the glide ends on time", layout: false, until: () => !test.timing && !test.glideMotion.running,
               then: () => {
-                  test.check(!earlyEnd.running && lateEnd.running, "the glide lasts the step's duration")
+                  test.check(!earlyEnd.running && test.endedBeforeLate, "the glide lasts the step's duration")
                   test.check(test.frame.y === 0, "the page is at its place at the end")
               } },
             { what: "the page at rest", until: () => !lateEnd.running,
@@ -120,17 +136,19 @@ Item {
             { what: "jumps as it always did", then: () => {
                   test.check(!test.glideMotion.running, "no glide outside a step")
                   test.toEnd()
-                  pane.glide(-100, Theme.spring.smooth.curve, 2000)
+                  pane.glide(-100, Theme.spring.smooth.curve, test.slow)
               } },
             { what: "a glide takes over from a running one", layout: false,
               then: () => {
-                  pane.glide(-50, Theme.spring.smooth.curve, 2000)
+                  // The page is off its place from the first frame drawn: the picture draws one.
+                  test.markOnScreen()
+                  pane.glide(-50, Theme.spring.smooth.curve, test.slow)
                   test.check(test.glideMotion.running && test.glideMotion.from <= -100 && test.glideMotion.from >= -150,
                              "the new glide starts where the page is plus its own move, got " + test.glideMotion.from)
                   pane.beginPinch(Qt.point(200, 200))
                   test.check(!test.glideMotion.running && test.frame.y === 0, "a pinch stops the glide")
                   pane.endPinch(true)
-                  pane.glide(-100, Theme.spring.smooth.curve, 2000)
+                  pane.glide(-100, Theme.spring.smooth.curve, test.slow)
               } },
             { what: "a window that hides stops the glide", layout: false,
               then: () => {
